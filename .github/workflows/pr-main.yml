@@ -11,12 +11,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v6
       - name: Check if generated code is correct
-        uses: actions/setup-node@v3.6.0
+        uses: actions/setup-node@v6
         with:
-          node-version: "16"
+          node-version: "24"
       - run: mv dist/index.js dist/index.js.new
       - run: npm ci
       - run: npm run build
-      - run: diff dist/index.js dist/index.js.new
+      - run: cmp dist/index.js dist/index.js.new

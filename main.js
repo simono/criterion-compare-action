@@ -1,7 +1,7 @@
-const { inspect } = require("util");
-const exec = require("@actions/exec");
-const core = require("@actions/core");
-const github = require("@actions/github");
+import { inspect } from "node:util";
+import * as exec from "@actions/exec";
+import * as core from "@actions/core";
+import * as github from "@actions/github";
 
 const context = github.context;
 
@@ -14,7 +14,7 @@ async function main() {
     package: core.getInput("package"),
     features: core.getInput("features"),
     defaultFeatures: core.getBooleanInput("defaultFeatures"),
-    updateComment: core.getBooleanInput("updateComment"),    
+    updateComment: core.getBooleanInput("updateComment"),
   };
   core.debug(`Inputs: ${inspect(inputs)}`);
 
@@ -50,19 +50,23 @@ async function main() {
   await exec.exec(
     "cargo",
     benchCmd.concat(["--", "--save-baseline", "changes"]),
-    options
+    options,
   );
   core.debug("Changes benchmarked");
+  const branchName =
+    inputs.branchName || context.payload.pull_request?.base?.ref;
+  if (!branchName) {
+    throw new Error(
+      "No branch name provided and could not determine base branch from pull request context.",
+    );
+  }
   await exec.exec("git", ["fetch"]);
-  await exec.exec("git", [
-    "checkout",
-    core.getInput("branchName") || github.base_ref,
-  ]);
+  await exec.exec("git", ["checkout", branchName]);
   core.debug("Checked out to base branch");
   await exec.exec(
     "cargo",
     benchCmd.concat(["--", "--save-baseline", "base"]),
-    options
+    options,
   );
   core.debug("Base benchmarked");
 
@@ -80,7 +84,11 @@ async function main() {
   core.setOutput("stdout", myOutput);
   core.setOutput("stderr", myError);
 
-  const resultsAsMarkdown = convertToMarkdown(myOutput, getCommentHash(inputs));
+  const resultsAsMarkdown = convertToMarkdown(
+    myOutput,
+    getCommentHash(inputs),
+    context.sha,
+  );
 
   const contextObj = { ...context.issue };
 
@@ -97,10 +105,14 @@ async function main() {
     console.table(resultsAsObject);
   }
 
-  core.debug("Succesfully run!");
+  core.debug("Successful run!");
 }
 
-async function createOrUpdateComment({ inputs, resultsAsMarkdown, contextObj }) {
+async function createOrUpdateComment({
+  inputs,
+  resultsAsMarkdown,
+  contextObj,
+}) {
   // An authenticated instance of `@octokit/rest`
   const octokit = github.getOctokit(inputs.token);
 
@@ -112,7 +124,9 @@ async function createOrUpdateComment({ inputs, resultsAsMarkdown, contextObj }) 
       issue_number: contextObj.number,
     });
     // Find the comment that was created by this action
-    const comment = comments.find(c => c.body.includes(getCommentHash(inputs)));
+    const comment = comments.find((c) =>
+      c.body.includes(getCommentHash(inputs)),
+    );
     // Update the comment if it exists
     if (comment) {
       await octokit.rest.issues.updateComment({
@@ -122,7 +136,7 @@ async function createOrUpdateComment({ inputs, resultsAsMarkdown, contextObj }) 
         body: resultsAsMarkdown,
       });
       core.info(
-        `Updated comment id '${comment.id}' on issue '${contextObj.number}' in '${contextObj.repo}'.`
+        `Updated comment id '${comment.id}' on issue '${contextObj.number}' in '${contextObj.repo}'.`,
       );
       core.setOutput("comment-id", comment.id);
       return;
@@ -137,17 +151,22 @@ async function createOrUpdateComment({ inputs, resultsAsMarkdown, contextObj }) 
     body: resultsAsMarkdown,
   });
   core.info(
-    `Created comment id '${comment.id}' on issue '${contextObj.number}' in '${contextObj.repo}'.`
+    `Created comment id '${comment.id}' on issue '${contextObj.number}' in '${contextObj.repo}'.`,
   );
   core.setOutput("comment-id", comment.id);
 }
 
-function getCommentHash(inputs) {
-  const hash = `${inputs.benchName}${inputs.package}${inputs.features}${inputs.defaultFeatures}`;
-  return `<!-- criterion-compare-action: ${hash} -->`;
+export function getCommentHash(inputs) {
+  const parts = [
+    inputs.benchName,
+    inputs.package,
+    inputs.features,
+    inputs.defaultFeatures,
+  ].join("|");
+  return `<!-- criterion-compare-action: ${parts} -->`;
 }
 
-function convertDurToSeconds(dur, units) {
+export function convertDurToSeconds(dur, units) {
   let seconds;
   switch (units) {
     case "s":
@@ -170,7 +189,7 @@ function convertDurToSeconds(dur, units) {
   return seconds;
 }
 
-function isSignificant(changesDur, changesErr, baseDur, baseErr) {
+export function isSignificant(changesDur, changesErr, baseDur, baseErr) {
   if (changesDur < baseDur) {
     return changesDur + changesErr < baseDur || baseDur - baseErr > changesDur;
   } else {
@@ -178,7 +197,7 @@ function isSignificant(changesDur, changesErr, baseDur, baseErr) {
   }
 }
 
-function convertToMarkdown(results, commentToken) {
+export function convertToMarkdown(results, commentToken, sha) {
   /* Example results:
     group                            base                                   changes
     -----                            ----                                   -------
@@ -187,7 +206,7 @@ function convertToMarkdown(results, commentToken) {
     full prompt                      1.08     46.0±0.90ms        ? B/sec    1.00     42.7±0.79ms        ? B/sec
   */
 
-  let resultLines = results.trimRight().split("\n");
+  let resultLines = results.trimEnd().split("\n");
   let benchResults = resultLines
     .slice(2) // skip headers
     .map((row) => row.split(/\s{2,}/)) // split if 2+ spaces together
@@ -217,11 +236,11 @@ function convertToMarkdown(results, commentToken) {
           let changesUnits = changesDurSplit[1].slice(-2);
           let changesDurSecs = convertDurToSeconds(
             changesDurSplit[0],
-            changesUnits
+            changesUnits,
           );
           let changesErrorSecs = convertDurToSeconds(
             changesDurSplit[1].slice(0, -2),
-            changesUnits
+            changesUnits,
           );
 
           let baseDurSplit = baseDuration.split("±");
@@ -229,7 +248,7 @@ function convertToMarkdown(results, commentToken) {
           let baseDurSecs = convertDurToSeconds(baseDurSplit[0], baseUnits);
           let baseErrorSecs = convertDurToSeconds(
             baseDurSplit[1].slice(0, -2),
-            baseUnits
+            baseUnits,
           );
 
           difference = -(1 - changesDurSecs / baseDurSecs) * 100;
@@ -242,7 +261,7 @@ function convertToMarkdown(results, commentToken) {
               changesDurSecs,
               changesErrorSecs,
               baseDurSecs,
-              baseErrorSecs
+              baseErrorSecs,
             )
           ) {
             if (changesDurSecs < baseDurSecs) {
@@ -266,25 +285,26 @@ function convertToMarkdown(results, commentToken) {
         name = name.replace(/\|/g, "\\|");
 
         return `| ${name} | ${baseDuration} | ${changesDuration} | ${difference} |`;
-      }
+      },
     )
     .join("\n");
 
-  let shortSha = context.sha.slice(0, 7);
-  return `## Benchmark for ${shortSha}
-  ${commentToken}
-  <details>
-    <summary>Click to view benchmark</summary>
-
-| Test | Base         | PR               | % |
-|------|--------------|------------------|---|
-${benchResults}
-
-  </details>
-  `;
+  let shortSha = sha.slice(0, 7);
+  return [
+    `## Benchmark for ${shortSha}`,
+    commentToken,
+    "<details>",
+    "<summary>Click to view benchmark</summary>",
+    "",
+    "| Test | Base | PR | % |",
+    "|------|------|------|---|",
+    benchResults,
+    "",
+    "</details>",
+  ].join("\n");
 }
 
-function convertToTableObject(results) {
+export function convertToTableObject(results) {
   /* Example results:
     group                            base                                   changes
     -----                            ----                                   -------
@@ -307,6 +327,10 @@ function convertToTableObject(results) {
         changesDuration,
         _changesBandwidth,
       ]) => {
+        if (!name || !baseDuration || !changesDuration) {
+          return null;
+        }
+
         changesFactor = Number(changesFactor);
         baseFactor = Number(baseFactor);
 
@@ -325,18 +349,19 @@ function convertToTableObject(results) {
           changesDuration,
           difference,
         };
-      }
-    );
+      },
+    )
+    .filter(Boolean);
 
   return benchResults;
 }
 
-// IIFE to be able to use async/await
-(async () => {
+// Only run when executed directly, not when imported for testing
+if (import.meta.url === `file://${process.argv[1]}`) {
   try {
     await main();
   } catch (e) {
     console.log(e.stack);
-    core.setFailed(`Unhanded error:\n${e}`);
+    core.setFailed(`Unhandled error:\n${e}`);
   }
-})();
+}

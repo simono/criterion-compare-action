@@ -22,7 +22,7 @@ inputs:
     required: false
     default: ""
   features:
-    description: "A list of comma seperated features that are activated for this benchmark"
+    description: "A comma-separated list of features to activate for this benchmark"
     required: false
     default: ""
   defaultFeatures:
@@ -34,5 +34,5 @@ inputs:
     required: false
     default: false
 runs:
-  using: "node16"
+  using: "node24"
   main: "dist/index.js"
